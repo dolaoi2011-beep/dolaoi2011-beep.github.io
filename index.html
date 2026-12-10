@@ -1,0 +1,1500 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Glove Knock AR - ブラウザ顔面パンチARゲーム</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bangers&family=Noto+Sans+JP:wght@700;900&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #09090b;
+      font-family: 'Noto Sans JP', sans-serif;
+      touch-action: manipulation;
+    }
+    .font-comic {
+      font-family: 'Bangers', 'Noto Sans JP', cursive, sans-serif;
+      letter-spacing: 0.05em;
+    }
+    #game-container {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      max-width: 540px;
+      margin: 0 auto;
+      background: #111827;
+      overflow: hidden;
+      box-shadow: 0 0 40px rgba(0,0,0,0.9);
+    }
+    canvas {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    #gl-canvas {
+      z-index: 1;
+    }
+    #overlay-canvas {
+      z-index: 2;
+      pointer-events: none;
+    }
+    #ui-layer {
+      position: absolute;
+      inset: 0;
+      z-index: 10;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .interactive {
+      pointer-events: auto;
+    }
+    @keyframes pulse-btn {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.04); }
+    }
+    .animate-pulse-btn {
+      animation: pulse-btn 1.8s infinite ease-in-out;
+    }
+    @keyframes ko-pop {
+      0% { transform: scale(0.2) rotate(-15deg); opacity: 0; }
+      60% { transform: scale(1.15) rotate(5deg); opacity: 1; }
+      80% { transform: scale(0.95) rotate(-2deg); }
+      100% { transform: scale(1) rotate(0deg); opacity: 1; }
+    }
+    .animate-ko {
+      animation: ko-pop 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    .text-stroke {
+      -webkit-text-stroke: 2px #000;
+      paint-order: stroke fill;
+      text-shadow: 0 4px 10px rgba(0,0,0,0.6);
+    }
+    .text-stroke-sm {
+      -webkit-text-stroke: 1.5px #000;
+      paint-order: stroke fill;
+    }
+  </style>
+</head>
+<body>
+
+<div id="game-container">
+  <!-- 隠しビデオ要素（カメラストリーム用） -->
+  <video id="webcam-video" playsinline muted autoplay style="display:none;"></video>
+  <!-- ダミーモード用オフスクリーンソースCanvas -->
+  <canvas id="dummy-source-canvas" style="display:none;"></canvas>
+
+  <!-- WebGL 顔メッシュ変形描画レイヤー -->
+  <canvas id="gl-canvas"></canvas>
+  <!-- 2D 傷・アザ・グローブ・ヒットエフェクト描画レイヤー -->
+  <canvas id="overlay-canvas"></canvas>
+
+  <!-- ゲーム中HUD & コントロール -->
+  <div id="ui-layer" class="p-3 sm:p-4">
+    <!-- 上部ステータスバー -->
+    <div id="hud-top" class="hidden flex-col gap-2">
+      <div class="flex items-start justify-between gap-2">
+        <!-- ヒットカウンター＆ダメージレベル -->
+        <div class="bg-black/60 backdrop-blur-md border border-white/20 rounded-2xl px-3.5 py-2 shadow-lg">
+          <div class="flex items-baseline gap-2">
+            <span id="hit-count" class="font-comic text-4xl sm:text-5xl text-yellow-400 text-stroke leading-none">0</span>
+            <span class="font-comic text-lg sm:text-xl text-white text-stroke-sm">HITS</span>
+          </div>
+          <div class="mt-1 flex items-center gap-1.5">
+            <span id="damage-badge" class="text-[11px] font-black px-2 py-0.5 rounded-full bg-emerald-500 text-black">NORMAL</span>
+            <span id="face-status-text" class="text-[11px] text-gray-300 font-bold">顔認識待機中...</span>
+          </div>
+        </div>
+
+        <!-- 右上アクションボタン群 -->
+        <div class="flex flex-col gap-2 interactive">
+          <button id="btn-reset" class="bg-gradient-to-b from-emerald-400 to-emerald-600 active:scale-95 transition text-white font-black text-xs sm:text-sm px-3.5 py-2.5 rounded-xl shadow-lg border border-emerald-200/40 flex items-center gap-1.5">
+            <span>✨</span>
+            <span>顔を治す</span>
+          </button>
+          <div class="flex gap-1.5 justify-end">
+            <button id="btn-sound" title="効果音 ON/OFF" class="bg-black/65 hover:bg-black/80 active:scale-95 transition text-white text-sm w-10 h-10 rounded-xl border border-white/20 flex items-center justify-center shadow">
+              🔊
+            </button>
+            <button id="btn-camera-flip" title="カメラ切替" class="bg-black/65 hover:bg-black/80 active:scale-95 transition text-white text-sm w-10 h-10 rounded-xl border border-white/20 flex items-center justify-center shadow">
+              🔄
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- K.O.ゲージ -->
+      <div class="w-full bg-black/60 backdrop-blur-sm rounded-full h-3.5 p-0.5 border border-white/25 overflow-hidden shadow-inner">
+        <div id="ko-gauge-bar" class="h-full rounded-full bg-gradient-to-r from-yellow-400 via-orange-500 to-red-600 transition-all duration-150" style="width: 0%;"></div>
+      </div>
+    </div>
+
+    <!-- K.O. バナー演出 -->
+    <div id="ko-banner" class="hidden flex-col items-center justify-center my-auto pointer-events-none">
+      <div class="animate-ko text-center">
+        <div class="font-comic text-7xl sm:text-8xl text-red-500 text-stroke tracking-wider drop-shadow-[0_10px_20px_rgba(239,68,68,0.8)]">
+          K.O.!!
+        </div>
+        <div class="mt-2 inline-block bg-black/75 text-yellow-300 font-black text-xs sm:text-sm px-4 py-1.5 rounded-full border border-yellow-400/50">
+          タップで追撃！ または「顔を治す」でリセット
+        </div>
+      </div>
+    </div>
+
+    <!-- 下部操作ヒント -->
+    <div id="hud-bottom" class="hidden text-center pb-1">
+      <span class="inline-block bg-black/55 backdrop-blur-sm text-white/90 text-xs font-bold px-3.5 py-1.5 rounded-full border border-white/15">
+        👆 画面をタップして左右のパンチを繰り出そう！
+      </span>
+    </div>
+  </div>
+
+  <!-- スタート画面オーバーレイ -->
+  <div id="start-screen" class="absolute inset-0 z-20 bg-gradient-to-b from-slate-900/95 via-indigo-950/95 to-black/95 flex flex-col items-center justify-center p-6 text-center">
+    <!-- ロゴバッジ -->
+    <div class="mb-4 relative">
+      <div class="inline-flex items-center gap-2 bg-red-600/20 border border-red-500/40 text-red-300 text-xs font-black px-3 py-1 rounded-full mb-3">
+        <span>🥊</span> <span>REAL-TIME FACE DEFORM AR</span>
+      </div>
+      <h1 class="font-comic text-6xl sm:text-7xl text-transparent bg-clip-text bg-gradient-to-b from-yellow-300 via-orange-400 to-red-600 drop-shadow-[0_5px_15px_rgba(239,68,68,0.5)] leading-none">
+        GLOVE<br>KNOCK AR
+      </h1>
+      <p class="mt-3 text-gray-300 text-sm sm:text-base font-bold max-w-xs mx-auto leading-relaxed">
+        画面をタップして高速パンチ！<br>
+        カメラに映った顔がリアルタイムで<span class="text-yellow-400">ボコボコ</span>に腫れ上がる！
+      </p>
+    </div>
+
+    <!-- グローブビジュアルプレビュー（SVG） -->
+    <div class="my-4 flex items-center justify-center gap-4">
+      <svg width="76" height="76" viewBox="0 0 100 100" class="drop-shadow-[0_8px_16px_rgba(239,68,68,0.6)] -rotate-12">
+        <defs>
+          <radialGradient id="redGloveGrad" cx="35%" cy="30%" r="70%">
+            <stop offset="0%" stop-color="#ff6b6b"/>
+            <stop offset="55%" stop-color="#dc2626"/>
+            <stop offset="100%" stop-color="#7f1d1d"/>
+          </radialGradient>
+        </defs>
+        <rect x="24" y="68" width="52" height="24" rx="6" fill="#1d4ed8" stroke="#1e3a8a" stroke-width="3"/>
+        <polygon points="50,72 53,79 60,79 54,83 56,90 50,86 44,90 46,83 40,79 47,79" fill="#facc15"/>
+        <path d="M22,42 C22,16 78,16 78,42 C78,60 72,70 50,70 C28,70 22,60 22,42 Z" fill="url(#redGloveGrad)" stroke="#450a0a" stroke-width="3"/>
+        <ellipse cx="74" cy="48" rx="11" ry="15" transform="rotate(20 74 48)" fill="#ef4444" stroke="#450a0a" stroke-width="3"/>
+      </svg>
+      <span class="font-comic text-4xl text-yellow-400 text-stroke">VS</span>
+      <svg width="76" height="76" viewBox="0 0 100 100" class="drop-shadow-[0_8px_16px_rgba(59,130,246,0.6)] rotate-12">
+        <defs>
+          <radialGradient id="blueGloveGrad" cx="65%" cy="30%" r="70%">
+            <stop offset="0%" stop-color="#60a5fa"/>
+            <stop offset="55%" stop-color="#2563eb"/>
+            <stop offset="100%" stop-color="#1e3a8a"/>
+          </radialGradient>
+        </defs>
+        <rect x="24" y="68" width="52" height="24" rx="6" fill="#dc2626" stroke="#7f1d1d" stroke-width="3"/>
+        <polygon points="50,72 53,79 60,79 54,83 56,90 50,86 44,90 46,83 40,79 47,79" fill="#facc15"/>
+        <path d="M22,42 C22,16 78,16 78,42 C78,60 72,70 50,70 C28,70 22,60 22,42 Z" fill="url(#blueGloveGrad)" stroke="#172554" stroke-width="3"/>
+        <ellipse cx="26" cy="48" rx="11" ry="15" transform="rotate(-20 26 48)" fill="#3b82f6" stroke="#172554" stroke-width="3"/>
+      </svg>
+    </div>
+
+    <!-- 起動ボタン -->
+    <div class="w-full max-w-xs flex flex-col gap-3 mt-2">
+      <button id="btn-start-camera" class="animate-pulse-btn w-full py-4 px-6 rounded-2xl bg-gradient-to-r from-red-600 via-orange-500 to-yellow-500 text-white font-black text-lg shadow-[0_8px_25px_rgba(239,68,68,0.5)] border-2 border-yellow-200/60 active:scale-95 transition flex items-center justify-center gap-2">
+        <span class="text-2xl">📷</span>
+        <span>カメラを起動して遊ぶ</span>
+      </button>
+
+      <button id="btn-start-dummy" class="w-full py-3.5 px-5 rounded-2xl bg-slate-800/90 hover:bg-slate-700 text-gray-200 font-bold text-sm border border-white/15 active:scale-95 transition flex items-center justify-center gap-2">
+        <span class="text-lg">🤖</span>
+        <span>テスト用ダミー顔モードで遊ぶ</span>
+      </button>
+    </div>
+
+    <!-- エラー・ステータスメッセージ -->
+    <div id="start-status-msg" class="mt-4 text-xs text-amber-300 font-bold min-h-[1.5rem] max-w-xs"></div>
+
+    <p class="mt-4 text-[11px] text-gray-500">
+      ※映像はブラウザ内のみで処理され、外部サーバーへ送信・保存されません。
+    </p>
+  </div>
+</div>
+
+<!-- MediaPipe Tasks Vision & Delaunator (高速三角形分割) -->
+<script type="module">
+  import { FaceLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+  import Delaunator from "https://cdn.jsdelivr.net/npm/delaunator@5.0.1/+esm";
+
+  /**
+   * ============================================================================
+   * 1. アプリケーション状態管理
+   * ============================================================================
+   */
+  const state = {
+    mode: 'idle', // 'idle' | 'camera' | 'dummy'
+    facingMode: 'user', // 'user' | 'environment'
+    soundEnabled: true,
+    hitCount: 0,
+    koReached: false,
+    koLimit: 30,
+    faceDetected: false,
+    landmarks: null, // 正規化座標 [0..1] の配列 (478点)
+    // 腫れ（ワーピング）データ: { u, v, dx, dy, radius, strength } の配列（顔基準の相対オフセットまたはランドマーク重み）
+    // 顔の動きに追従させるため、各ランドマーク(478点)ごとの累積変位ベクトルを保持する！
+    landmarkDisplacements: new Float32Array(478 * 2),
+    // アザ・傷・絆創膏のリスト: { type, landmarkIdx, offsetX, offsetY, scale, rotation, alpha }
+    injuries: [],
+    // パンチアニメーション状態
+    punches: [], // アクティブなパンチ { hand: 'left'|'right', progress: 0..1, targetX, targetY, hitTriggered: false }
+    nextHand: 'left',
+    // ヒットエフェクト（集中線・衝撃星・擬音テキスト）
+    effects: [],
+    // 画面シェイク
+    shakeTime: 0,
+    shakeIntensity: 0,
+    // 時間管理
+    lastTime: performance.now(),
+    animTime: 0
+  };
+
+  // DOM要素参照
+  const container = document.getElementById('game-container');
+  const videoEl = document.getElementById('webcam-video');
+  const dummyCanvas = document.getElementById('dummy-source-canvas');
+  const dummyCtx = dummyCanvas.getContext('2d');
+  const glCanvas = document.getElementById('gl-canvas');
+  const overlayCanvas = document.getElementById('overlay-canvas');
+  const overlayCtx = overlayCanvas.getContext('2d');
+
+  const startScreen = document.getElementById('start-screen');
+  const startStatusMsg = document.getElementById('start-status-msg');
+  const hudTop = document.getElementById('hud-top');
+  const hudBottom = document.getElementById('hud-bottom');
+  const hitCountEl = document.getElementById('hit-count');
+  const damageBadgeEl = document.getElementById('damage-badge');
+  const faceStatusTextEl = document.getElementById('face-status-text');
+  const koGaugeBarEl = document.getElementById('ko-gauge-bar');
+  const koBannerEl = document.getElementById('ko-banner');
+
+  const btnStartCamera = document.getElementById('btn-start-camera');
+  const btnStartDummy = document.getElementById('btn-start-dummy');
+  const btnReset = document.getElementById('btn-reset');
+  const btnSound = document.getElementById('btn-sound');
+  const btnCameraFlip = document.getElementById('btn-camera-flip');
+
+  /**
+   * ============================================================================
+   * 2. Web Audio API 効果音シンセサイザー（外部ファイル不要）
+   * ============================================================================
+   */
+  class SoundFX {
+    constructor() {
+      this.ctx = null;
+    }
+    init() {
+      if (!this.ctx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) this.ctx = new AudioCtx();
+      }
+      if (this.ctx && this.ctx.state === 'suspended') {
+        this.ctx.resume();
+      }
+    }
+    // 風切り音（シュッ！）
+    playSwing() {
+      if (!state.soundEnabled) return;
+      this.init();
+      if (!this.ctx) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(320, now);
+      osc.frequency.exponentialRampToValueAtTime(90, now + 0.11);
+      gain.gain.setValueAtTime(0.15, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.12);
+    }
+    // 打撃音（ボコッ！バシッ！）
+    playPunchHit(isHeavy = false) {
+      if (!state.soundEnabled) return;
+      this.init();
+      if (!this.ctx) return;
+      const now = this.ctx.currentTime;
+
+      // 1. 重低音ボディブロー成分
+      const osc = this.ctx.createOscillator();
+      const oscGain = this.ctx.createGain();
+      osc.type = 'triangle';
+      const startFreq = isHeavy ? 190 : 155;
+      osc.frequency.setValueAtTime(startFreq, now);
+      osc.frequency.exponentialRampToValueAtTime(36, now + 0.18);
+
+      oscGain.gain.setValueAtTime(isHeavy ? 0.85 : 0.65, now);
+      oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+      osc.connect(oscGain);
+      oscGain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.21);
+
+      // 2. インパクトノイズ成分（肉を打つ音）
+      const bufferSize = Math.floor(this.ctx.sampleRate * 0.14);
+      const noiseBuffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+      const output = noiseBuffer.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) {
+        output[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.35));
+      }
+      const whiteNoise = this.ctx.createBufferSource();
+      whiteNoise.buffer = noiseBuffer;
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(isHeavy ? 950 : 750, now);
+      filter.Q.setValueAtTime(1.2, now);
+
+      const noiseGain = this.ctx.createGain();
+      noiseGain.gain.setValueAtTime(isHeavy ? 0.7 : 0.5, now);
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+
+      whiteNoise.connect(filter);
+      filter.connect(noiseGain);
+      noiseGain.connect(this.ctx.destination);
+      whiteNoise.start(now);
+    }
+    // K.O. ゴング音（カーン！！）
+    playKOGong() {
+      if (!state.soundEnabled) return;
+      this.init();
+      if (!this.ctx) return;
+      const now = this.ctx.currentTime;
+      const freqs = [280, 422, 685, 940];
+      freqs.forEach((f, idx) => {
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = idx % 2 === 0 ? 'sine' : 'triangle';
+        osc.frequency.setValueAtTime(f, now);
+        gain.gain.setValueAtTime(0.35 / (idx + 1), now);
+        gain.gain.exponentialRampToValueAtTime(0.0008, now + 1.8);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 1.85);
+      });
+    }
+  }
+  const sfx = new SoundFX();
+
+  /**
+   * ============================================================================
+   * 3. MediaPipe Face Landmarker 初期化
+   * ============================================================================
+   */
+  let faceLandmarker = null;
+  let isModelLoading = false;
+
+  async function initFaceLandmarker() {
+    if (faceLandmarker || isModelLoading) return;
+    isModelLoading = true;
+    startStatusMsg.textContent = "⏳ 顔認識AIモデルを読み込み中...";
+    try {
+      const filesetResolver = await FilesetResolver.forVisionTasks(
+        "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+      );
+      faceLandmarker = await FaceLandmarker.createFromOptions(filesetResolver, {
+        baseOptions: {
+          modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+          delegate: "GPU"
+        },
+        outputFaceBlendshapes: false,
+        outputFacialTransformationMatrixes: false,
+        runningMode: "VIDEO",
+        numFaces: 1
+      });
+      startStatusMsg.textContent = "✅ AIモデルの準備完了！";
+    } catch (err) {
+      console.warn("MediaPipe初期化エラー:", err);
+      startStatusMsg.textContent = "⚠️ AIモデルのロードに失敗しました。ダミー顔モードをご利用ください。";
+    } finally {
+      isModelLoading = false;
+    }
+  }
+
+  // バックグラウンドで事前ロード開始
+  initFaceLandmarker();
+
+  /**
+   * ============================================================================
+   * 4. WebGL リアルタイムメッシュワーピング（顔ボコボコ変形エンジン）
+   * ============================================================================
+   */
+  const gl = glCanvas.getContext('webgl', { preserveDrawingBuffer: false, antialias: true });
+  let glProgram = null;
+  let positionBuffer = null;
+  let texCoordBuffer = null;
+  let indexBuffer = null;
+  let videoTexture = null;
+
+  function initWebGL() {
+    if (!gl) return;
+    const vsSource = `
+      attribute vec2 a_position;
+      attribute vec2 a_texCoord;
+      varying vec2 v_texCoord;
+      void main() {
+        gl_Position = vec4(a_position, 0.0, 1.0);
+        v_texCoord = a_texCoord;
+      }
+    `;
+    const fsSource = `
+      precision mediump float;
+      varying vec2 v_texCoord;
+      uniform sampler2D u_image;
+      void main() {
+        gl_FragColor = texture2D(u_image, v_texCoord);
+      }
+    `;
+
+    const compileShader = (type, src) => {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, src);
+      gl.compileShader(shader);
+      return shader;
+    };
+
+    const vs = compileShader(gl.VERTEX_SHADER, vsSource);
+    const fs = compileShader(gl.FRAGMENT_SHADER, fsSource);
+    glProgram = gl.createProgram();
+    gl.attachShader(glProgram, vs);
+    gl.attachShader(glProgram, fs);
+    gl.linkProgram(glProgram);
+    gl.useProgram(glProgram);
+
+    positionBuffer = gl.createBuffer();
+    texCoordBuffer = gl.createBuffer();
+    indexBuffer = gl.createBuffer();
+
+    videoTexture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, videoTexture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  }
+  initWebGL();
+
+  // 背景固定アンカー点（テクスチャ空間 0..1 の四隅＋外周グリッド）
+  // 顔の周りを滑らかに背景と繋ぐための固定点
+  const bgAnchors = [];
+  const gridSteps = 6;
+  for (let i = 0; i <= gridSteps; i++) {
+    const t = i / gridSteps;
+    bgAnchors.push([t, 0]);
+    bgAnchors.push([t, 1]);
+    if (i > 0 && i < gridSteps) {
+      bgAnchors.push([0, t]);
+      bgAnchors.push([1, t]);
+    }
+  }
+
+  /**
+   * ソース映像（カメラ or ダミーCanvas）をアスペクト比維持（object-fit: cover）しつつ
+   * ミラー表示＆顔メッシュ変形でWebGL描画する
+   */
+  function renderWebGLScene(sourceElement, srcWidth, srcHeight) {
+    if (!gl || !glProgram || !srcWidth || !srcHeight) return;
+
+    const canvasW = glCanvas.width;
+    const canvasH = glCanvas.height;
+    gl.viewport(0, 0, canvasW, canvasH);
+    gl.clearColor(0.05, 0.05, 0.08, 1.0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    gl.useProgram(glProgram);
+    gl.bindTexture(gl.TEXTURE_2D, videoTexture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sourceElement);
+
+    // object-fit: cover に相当するテクスチャUVスケーリング計算
+    const canvasAspect = canvasW / canvasH;
+    const srcAspect = srcWidth / srcHeight;
+    let scaleU = 1.0, scaleV = 1.0, offsetU = 0.0, offsetV = 0.0;
+    if (srcAspect > canvasAspect) {
+      scaleU = canvasAspect / srcAspect;
+      offsetU = (1.0 - scaleU) * 0.5;
+    } else {
+      scaleV = srcAspect / canvasAspect;
+      offsetV = (1.0 - scaleV) * 0.5;
+    }
+
+    // テクスチャ正規化座標 (u, v) を画面クリップ座標 (-1..1) に変換（左右ミラー対応）
+    const mirror = (state.mode === 'camera' && state.facingMode === 'user') || state.mode === 'dummy';
+    const uvToClip = (u, v) => {
+      // トリミング領域内での相対位置 [0..1]
+      const visU = (u - offsetU) / scaleU;
+      const visV = (v - offsetV) / scaleV;
+      const mappedX = mirror ? (1.0 - visU) : visU;
+      const clipX = mappedX * 2.0 - 1.0;
+      const clipY = 1.0 - visV * 2.0;
+      return [clipX, clipY];
+    };
+
+    // 頂点リスト構築: 背景アンカー + 検出された顔ランドマーク478点
+    const pointsUV = [];     // 元のテクスチャUV座標 [u, v]
+    const pointsClip = [];   // 変形後のWebGLクリップ座標 [x, y]
+
+    // 1. 背景アンカー（変形なし）
+    for (let i = 0; i < bgAnchors.length; i++) {
+      const [u, v] = bgAnchors[i];
+      pointsUV.push([u, v]);
+      pointsClip.push(uvToClip(u, v));
+    }
+
+    // 2. 顔ランドマーク（検出時のみ追加＆腫れ変位を適用）
+    if (state.faceDetected && state.landmarks && state.landmarks.length >= 468) {
+      const count = Math.min(478, state.landmarks.length);
+      for (let i = 0; i < count; i++) {
+        const lm = state.landmarks[i];
+        const u = lm.x;
+        const v = lm.y;
+
+        // 累積された腫れ変位（画面比率でスケーリング）
+        const dx = state.landmarkDisplacements[i * 2];
+        const dy = state.landmarkDisplacements[i * 2 + 1];
+
+        const [cx, cy] = uvToClip(u, v);
+        pointsUV.push([u, v]);
+        pointsClip.push([cx + dx, cy + dy]);
+      }
+    }
+
+    // Delaunay三角形分割（元のUV座標ベースでメッシュトポロジーを生成）
+    const delaunay = Delaunator.from(pointsUV);
+    const triangles = delaunay.triangles;
+
+    const posArray = new Float32Array(pointsClip.length * 2);
+    const uvArray = new Float32Array(pointsUV.length * 2);
+
+    for (let i = 0; i < pointsClip.length; i++) {
+      posArray[i * 2] = pointsClip[i][0];
+      posArray[i * 2 + 1] = pointsClip[i][1];
+      uvArray[i * 2] = pointsUV[i][0];
+      uvArray[i * 2 + 1] = pointsUV[i][1];
+    }
+
+    const posLoc = gl.getAttribLocation(glProgram, 'a_position');
+    gl.bindBuffer(gl.ARRAY_BUFFER, positionBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, posArray, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(posLoc);
+    gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+
+    const texLoc = gl.getAttribLocation(glProgram, 'a_texCoord');
+    gl.bindBuffer(gl.ARRAY_BUFFER, texCoordBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, uvArray, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(texLoc);
+    gl.vertexAttribPointer(texLoc, 2, gl.FLOAT, false, 0, 0);
+
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(triangles), gl.DYNAMIC_DRAW);
+
+    const uImageLoc = gl.getUniformLocation(glProgram, 'u_image');
+    gl.uniform1i(uImageLoc, 0);
+
+    gl.drawElements(gl.TRIANGLES, triangles.length, gl.UNSIGNED_SHORT, 0);
+  }
+
+  /**
+   * ============================================================================
+   * 5. テスト用ダミー顔ジェネレーター（カメラ不要モード）
+   * ============================================================================
+   */
+  function updateDummyFace(timeSec) {
+    const w = 540;
+    const h = 960;
+    if (dummyCanvas.width !== w || dummyCanvas.height !== h) {
+      dummyCanvas.width = w;
+      dummyCanvas.height = h;
+    }
+
+    // ジム風の背景を描画
+    const bgGrad = dummyCtx.createLinearGradient(0, 0, 0, h);
+    bgGrad.addColorStop(0, '#1e293b');
+    bgGrad.addColorStop(0.6, '#334155');
+    bgGrad.addColorStop(1, '#0f172a');
+    dummyCtx.fillStyle = bgGrad;
+    dummyCtx.fillRect(0, 0, w, h);
+
+    // サンドバッグやジム照明風の装飾
+    dummyCtx.fillStyle = 'rgba(255,255,255,0.05)';
+    dummyCtx.fillRect(40, 80, 460, 18);
+    dummyCtx.beginPath();
+    dummyCtx.arc(440, 240, 45, 0, Math.PI * 2);
+    dummyCtx.fill();
+
+    // 呼吸と揺れモーション
+    const swayX = Math.sin(timeSec * 1.7) * 18;
+    const swayY = Math.cos(timeSec * 2.3) * 10;
+    const cx = w * 0.5 + swayX;
+    const cy = h * 0.44 + swayY;
+    const rx = 122;
+    const ry = 162;
+
+    // 首とTシャツ
+    dummyCtx.fillStyle = '#eab38f';
+    dummyCtx.fillRect(cx - 48, cy + ry - 25, 96, 110);
+    dummyCtx.fillStyle = '#18181b';
+    dummyCtx.beginPath();
+    dummyCtx.ellipse(cx, cy + ry + 175, 195, 140, 0, Math.PI, 0);
+    dummyCtx.fill();
+
+    // 耳
+    dummyCtx.fillStyle = '#e0a37c';
+    dummyCtx.beginPath();
+    dummyCtx.ellipse(cx - rx - 8, cy + 10, 18, 32, -0.1, 0, Math.PI * 2);
+    dummyCtx.ellipse(cx + rx + 8, cy + 10, 18, 32, 0.1, 0, Math.PI * 2);
+    dummyCtx.fill();
+
+    // 顔の輪郭
+    const skinGrad = dummyCtx.createRadialGradient(cx - 25, cy - 30, 20, cx, cy, ry * 1.1);
+    skinGrad.addColorStop(0, '#ffdec7');
+    skinGrad.addColorStop(0.75, '#f2be9b');
+    skinGrad.addColorStop(1, '#d99b76');
+    dummyCtx.fillStyle = skinGrad;
+    dummyCtx.beginPath();
+    dummyCtx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    dummyCtx.fill();
+
+    // 髪の毛（短髪スポーティヘア）
+    dummyCtx.fillStyle = '#27272a';
+    dummyCtx.beginPath();
+    dummyCtx.ellipse(cx, cy - ry * 0.62, rx * 1.05, ry * 0.58, 0, Math.PI * 0.92, Math.PI * 2.08);
+    dummyCtx.fill();
+
+    // 眉毛
+    dummyCtx.strokeStyle = '#1f2937';
+    dummyCtx.lineWidth = 7;
+    dummyCtx.lineCap = 'round';
+    dummyCtx.beginPath();
+    dummyCtx.moveTo(cx - 72, cy - 42);
+    dummyCtx.quadraticCurveTo(cx - 48, cy - 52, cx - 24, cy - 40);
+    dummyCtx.moveTo(cx + 24, cy - 40);
+    dummyCtx.quadraticCurveTo(cx + 48, cy - 52, cx + 72, cy - 42);
+    dummyCtx.stroke();
+
+    // 目
+    dummyCtx.fillStyle = '#ffffff';
+    dummyCtx.beginPath();
+    dummyCtx.ellipse(cx - 48, cy - 18, 22, 13, 0, 0, Math.PI * 2);
+    dummyCtx.ellipse(cx + 48, cy - 18, 22, 13, 0, 0, Math.PI * 2);
+    dummyCtx.fill();
+
+    dummyCtx.fillStyle = '#18181b';
+    dummyCtx.beginPath();
+    dummyCtx.arc(cx - 48, cy - 18, 9, 0, Math.PI * 2);
+    dummyCtx.arc(cx + 48, cy - 18, 9, 0, Math.PI * 2);
+    dummyCtx.fill();
+
+    // 鼻
+    dummyCtx.strokeStyle = '#c2825d';
+    dummyCtx.lineWidth = 4;
+    dummyCtx.beginPath();
+    dummyCtx.moveTo(cx, cy - 10);
+    dummyCtx.lineTo(cx - 8, cy + 28);
+    dummyCtx.quadraticCurveTo(cx, cy + 36, cx + 10, cy + 28);
+    dummyCtx.stroke();
+
+    // 口（ニヤッと笑顔）
+    dummyCtx.fillStyle = '#ffffff';
+    dummyCtx.strokeStyle = '#9f4a3c';
+    dummyCtx.lineWidth = 4;
+    dummyCtx.beginPath();
+    dummyCtx.arc(cx, cy + 62, 36, 0.1 * Math.PI, 0.9 * Math.PI);
+    dummyCtx.closePath();
+    dummyCtx.fill();
+    dummyCtx.stroke();
+
+    // 模擬478ランドマーク生成（MediaPipe互換インデックス配置）
+    const fakeLandmarks = new Array(478);
+    for (let i = 0; i < 478; i++) {
+      // 顔面上に均等分布する極座標グリッド
+      const ring = Math.floor(i / 24);
+      const step = i % 24;
+      const rNorm = Math.min(1.0, (ring + 0.5) / 20);
+      const angle = (step / 24) * Math.PI * 2 + ring * 0.25;
+      const px = (cx + Math.cos(angle) * rx * rNorm) / w;
+      const py = (cy + Math.sin(angle) * ry * rNorm) / h;
+      fakeLandmarks[i] = { x: px, y: py, z: 0 };
+    }
+
+    // 主要ランドマークIDを正確なパーツ位置に上書き（MediaPipe標準インデックス）
+    const setLM = (idx, px, py) => {
+      fakeLandmarks[idx] = { x: px / w, y: py / h, z: 0 };
+    };
+    setLM(1, cx, cy + 26);         // 鼻先
+    setLM(4, cx, cy + 15);         // 鼻筋
+    setLM(10, cx, cy - ry * 0.85); // おでこ上
+    setLM(152, cx, cy + ry * 0.95);// あご先
+    setLM(33, cx - 68, cy - 18);   // 左目外側
+    setLM(133, cx - 28, cy - 18);  // 左目内側
+    setLM(159, cx - 48, cy - 28);  // 左目上
+    setLM(145, cx - 48, cy - 8);   // 左目下
+    setLM(362, cx + 28, cy - 18);  // 右目内側
+    setLM(263, cx + 68, cy - 18);  // 右目外側
+    setLM(386, cx + 48, cy - 28);  // 右目上
+    setLM(374, cx + 48, cy - 8);   // 右目下
+    setLM(234, cx - rx * 0.92, cy + 5); // 左頬外側
+    setLM(454, cx + rx * 0.92, cy + 5); // 右頬外側
+    setLM(50, cx - 62, cy + 28);   // 左頬中央
+    setLM(280, cx + 62, cy + 28);  // 右頬中央
+    setLM(13, cx, cy + 68);        // 口中央
+    setLM(61, cx - 36, cy + 64);   // 口左端
+    setLM(291, cx + 36, cy + 64);  // 口右端
+
+    state.landmarks = fakeLandmarks;
+    state.faceDetected = true;
+  }
+
+  /**
+   * ============================================================================
+   * 6. パンチ処理・顔の腫れ変形・アザ生成ロジック
+   * ============================================================================
+   */
+  // 顔の主要ターゲット部位のランドマークインデックス
+  const TARGET_PARTS = [
+    { name: 'LEFT_CHEEK',  lmIdx: 50,  label: 'BOKO!' },
+    { name: 'RIGHT_CHEEK', lmIdx: 280, label: 'SMASH!' },
+    { name: 'LEFT_EYE',    lmIdx: 145, label: 'POW!' },
+    { name: 'RIGHT_EYE',   lmIdx: 374, label: 'BAM!' },
+    { name: 'NOSE',        lmIdx: 1,   label: 'CRACK!' },
+    { name: 'FOREHEAD',    lmIdx: 10,  label: 'BONK!' },
+    { name: 'CHIN',        lmIdx: 152, label: 'WHAM!' },
+    { name: 'MOUTH',       lmIdx: 13,  label: 'GASP!' }
+  ];
+
+  function getScreenCoordFromLandmark(lmIdx) {
+    const cw = overlayCanvas.width;
+    const ch = overlayCanvas.height;
+    if (!state.faceDetected || !state.landmarks || !state.landmarks[lmIdx]) {
+      return { x: cw * 0.5, y: ch * 0.42 };
+    }
+    const srcW = state.mode === 'camera' ? (videoEl.videoWidth || 640) : dummyCanvas.width;
+    const srcH = state.mode === 'camera' ? (videoEl.videoHeight || 480) : dummyCanvas.height;
+    const canvasAspect = cw / ch;
+    const srcAspect = srcW / srcH;
+    let scaleU = 1.0, scaleV = 1.0, offsetU = 0.0, offsetV = 0.0;
+    if (srcAspect > canvasAspect) {
+      scaleU = canvasAspect / srcAspect;
+      offsetU = (1.0 - scaleU) * 0.5;
+    } else {
+      scaleV = srcAspect / canvasAspect;
+      offsetV = (1.0 - scaleV) * 0.5;
+    }
+
+    const lm = state.landmarks[lmIdx];
+    const visU = (lm.x - offsetU) / scaleU;
+    const visV = (lm.y - offsetV) / scaleV;
+    const mirror = (state.mode === 'camera' && state.facingMode === 'user') || state.mode === 'dummy';
+    const mappedX = mirror ? (1.0 - visU) : visU;
+
+    // 現在の腫れ変位も加味
+    const dispX = (state.landmarkDisplacements[lmIdx * 2] || 0) * (cw * 0.5);
+    const dispY = -(state.landmarkDisplacements[lmIdx * 2 + 1] || 0) * (ch * 0.5);
+
+    return {
+      x: mappedX * cw + dispX,
+      y: visV * ch + dispY
+    };
+  }
+
+  function triggerPunch(tapX, tapY) {
+    if (state.mode === 'idle') return;
+
+    const cw = overlayCanvas.width;
+    const ch = overlayCanvas.height;
+
+    // 左右どちらのグローブで打つか判定
+    let hand = state.nextHand;
+    if (tapX < cw * 0.38) {
+      hand = 'left';
+    } else if (tapX > cw * 0.62) {
+      hand = 'right';
+    } else {
+      state.nextHand = state.nextHand === 'left' ? 'right' : 'left';
+    }
+
+    // ターゲット部位の選択（タップ位置に最も近い顔パーツ、またはランダム）
+    let chosenPart = TARGET_PARTS[Math.floor(Math.random() * TARGET_PARTS.length)];
+    if (state.faceDetected) {
+      let minDist = Infinity;
+      for (const part of TARGET_PARTS) {
+        const pos = getScreenCoordFromLandmark(part.lmIdx);
+        const d = Math.hypot(pos.x - tapX, pos.y - tapY);
+        if (d < minDist) {
+          minDist = d;
+          chosenPart = part;
+        }
+      }
+      // 少しランダム性を混ぜて同じ場所ばかりにならないようにする
+      if (Math.random() < 0.35) {
+        chosenPart = TARGET_PARTS[Math.floor(Math.random() * TARGET_PARTS.length)];
+      }
+    }
+
+    const targetPos = getScreenCoordFromLandmark(chosenPart.lmIdx);
+    sfx.playSwing();
+
+    state.punches.push({
+      hand,
+      progress: 0,
+      speed: 7.5, // 約0.13秒で到達する高速パンチ
+      targetX: targetPos.x,
+      targetY: targetPos.y,
+      targetPart: chosenPart,
+      hitTriggered: false
+    });
+  }
+
+  // パンチが顔にヒットした瞬間の処理
+  function onPunchImpact(punch) {
+    state.hitCount++;
+    const isHeavy = state.hitCount % 5 === 0 || state.hitCount === state.koLimit;
+    sfx.playPunchHit(isHeavy);
+
+    // 画面シェイク
+    state.shakeTime = isHeavy ? 0.28 : 0.16;
+    state.shakeIntensity = isHeavy ? 18 : 10;
+
+    // ヒットエフェクト追加
+    state.effects.push({
+      x: punch.targetX,
+      y: punch.targetY,
+      text: punch.targetPart.label,
+      color: punch.hand === 'left' ? '#facc15' : '#38bdf8',
+      life: 0,
+      maxLife: 0.45,
+      scale: isHeavy ? 1.45 : 1.1,
+      angle: (Math.random() - 0.5) * 0.5
+    });
+
+    // 顔が検出されている場合：メッシュ腫れ変形＆アザ・傷の追加
+    if (state.faceDetected && state.landmarks) {
+      applyFaceSwelling(punch.targetPart.lmIdx, punch.hand, isHeavy);
+      addFaceInjury(punch.targetPart);
+    }
+
+    updateHUD();
+  }
+
+  // 頂点メッシュをボコボコに腫れさせるワーピング処理
+  function applyFaceSwelling(centerLmIdx, hand, isHeavy) {
+    const centerLm = state.landmarks[centerLmIdx];
+    if (!centerLm) return;
+
+    // 顔全体のサイズ基準（鼻先1と顎152の距離）
+    const nose = state.landmarks[1] || { x: 0.5, y: 0.5 };
+    const chin = state.landmarks[152] || { x: 0.5, y: 0.7 };
+    const faceScale = Math.max(0.12, Math.hypot(nose.x - chin.x, nose.y - chin.y));
+
+    const radius = faceScale * (isHeavy ? 0.65 : 0.48);
+    const bulgePower = (isHeavy ? 0.048 : 0.032);
+    // 殴られた方向への吹き飛びバイアス + 外側への膨張
+    const pushDirX = hand === 'left' ? 0.35 : -0.35;
+    const pushDirY = -0.15;
+
+    for (let i = 0; i < 478; i++) {
+      const lm = state.landmarks[i];
+      if (!lm) continue;
+      const dx = lm.x - centerLm.x;
+      const dy = lm.y - centerLm.y;
+      const dist = Math.hypot(dx, dy);
+
+      if (dist < radius) {
+        // ガウス風の滑らかな減衰関数
+        const falloff = Math.pow(1 - dist / radius, 2);
+        // 中心から外側へ膨らむベクトル（こぶ・腫れ表現）
+        const angle = Math.atan2(dy, dx) + (Math.random() - 0.5) * 0.4;
+        const swellX = (Math.cos(angle) * 0.8 + pushDirX) * bulgePower * falloff;
+        const swellY = -(Math.sin(angle) * 0.8 + pushDirY) * bulgePower * falloff;
+
+        // 累積変位に加算（最大変形量をクランプして破綻を防止）
+        const nextX = state.landmarkDisplacements[i * 2] + swellX;
+        const nextY = state.landmarkDisplacements[i * 2 + 1] + swellY;
+        state.landmarkDisplacements[i * 2] = Math.max(-0.24, Math.min(0.24, nextX));
+        state.landmarkDisplacements[i * 2 + 1] = Math.max(-0.24, Math.min(0.24, nextY));
+      }
+    }
+  }
+
+  // アザ・目のクマ・鼻血・絆創膏の追加
+  function addFaceInjury(targetPart) {
+    if (state.injuries.length > 26) {
+      state.injuries.shift(); // 古い傷を少しずつ入れ替え
+    }
+
+    const typeRoll = Math.random();
+    let injuryType = 'bruise'; // 青アザ・赤腫れ
+
+    if (targetPart.name === 'NOSE' && Math.random() < 0.65) {
+      injuryType = 'nosebleed';
+    } else if ((targetPart.name === 'LEFT_EYE' || targetPart.name === 'RIGHT_EYE') && Math.random() < 0.75) {
+      injuryType = 'blackeye';
+    } else if (typeRoll < 0.25 && state.hitCount >= 4) {
+      injuryType = 'bandaid';
+    } else if (typeRoll < 0.5) {
+      injuryType = 'scratch';
+    }
+
+    state.injuries.push({
+      type: injuryType,
+      lmIdx: targetPart.lmIdx,
+      offsetX: (Math.random() - 0.5) * 18,
+      offsetY: (Math.random() - 0.5) * 18,
+      scale: 0.75 + Math.random() * 0.55,
+      rotation: (Math.random() - 0.5) * 1.4,
+      alpha: 0.75 + Math.random() * 0.25
+    });
+  }
+
+  function resetFaceDamage() {
+    state.hitCount = 0;
+    state.koReached = false;
+    state.landmarkDisplacements.fill(0);
+    state.injuries = [];
+    state.effects = [];
+    koBannerEl.classList.add('hidden');
+    koBannerEl.classList.remove('flex');
+    updateHUD();
+  }
+
+  function updateHUD() {
+    hitCountEl.textContent = state.hitCount;
+    const pct = Math.min(100, (state.hitCount / state.koLimit) * 100);
+    koGaugeBarEl.style.width = `${pct}%`;
+
+    // ダメージレベルバッジ更新
+    if (state.hitCount === 0) {
+      damageBadgeEl.textContent = 'NORMAL';
+      damageBadgeEl.className = 'text-[11px] font-black px-2 py-0.5 rounded-full bg-emerald-500 text-black';
+    } else if (state.hitCount < 10) {
+      damageBadgeEl.textContent = 'Lv.1 軽傷';
+      damageBadgeEl.className = 'text-[11px] font-black px-2 py-0.5 rounded-full bg-yellow-400 text-black';
+    } else if (state.hitCount < 20) {
+      damageBadgeEl.textContent = 'Lv.2 腫れ上がり';
+      damageBadgeEl.className = 'text-[11px] font-black px-2 py-0.5 rounded-full bg-orange-500 text-white';
+    } else if (state.hitCount < state.koLimit) {
+      damageBadgeEl.textContent = 'Lv.3 ボコボコ';
+      damageBadgeEl.className = 'text-[11px] font-black px-2 py-0.5 rounded-full bg-red-600 text-white';
+    } else {
+      damageBadgeEl.textContent = 'MAX K.O.!!';
+      damageBadgeEl.className = 'text-[11px] font-black px-2 py-0.5 rounded-full bg-purple-600 text-yellow-300 animate-pulse';
+    }
+
+    // 30発でK.O.演出
+    if (state.hitCount >= state.koLimit && !state.koReached) {
+      state.koReached = true;
+      sfx.playKOGong();
+      koBannerEl.classList.remove('hidden');
+      koBannerEl.classList.add('flex');
+    }
+  }
+
+  /**
+   * ============================================================================
+   * 7. 2D オーバーレイ描画（アザ・絆創膏・立体ボクシンググローブ・集中線）
+   * ============================================================================
+   */
+  function drawInjuries(ctx) {
+    if (!state.faceDetected || !state.landmarks) return;
+
+    // 顔の横幅から傷のスケール基準を算出
+    const leftCheek = getScreenCoordFromLandmark(234);
+    const rightCheek = getScreenCoordFromLandmark(454);
+    const faceWidth = Math.max(80, Math.hypot(rightCheek.x - leftCheek.x, rightCheek.y - leftCheek.y));
+    const unit = faceWidth * 0.16;
+
+    for (const inj of state.injuries) {
+      const pos = getScreenCoordFromLandmark(inj.lmIdx);
+      ctx.save();
+      ctx.translate(pos.x + inj.offsetX, pos.y + inj.offsetY);
+      ctx.rotate(inj.rotation);
+      ctx.globalAlpha = inj.alpha;
+
+      if (inj.type === 'bruise') {
+        // 紫〜赤のリアルな青アザ・腫れグラデーション
+        const r = unit * inj.scale * 1.15;
+        const grad = ctx.createRadialGradient(0, 0, r * 0.1, 0, 0, r);
+        grad.addColorStop(0, 'rgba(76, 29, 149, 0.68)');
+        grad.addColorStop(0.55, 'rgba(153, 27, 27, 0.45)');
+        grad.addColorStop(1, 'rgba(220, 38, 38, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, r * 1.2, r * 0.85, 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (inj.type === 'blackeye') {
+        // パンダ目（目の周りの濃い紫アザ）
+        const r = unit * inj.scale * 1.25;
+        const grad = ctx.createRadialGradient(0, 0, r * 0.2, 0, 0, r);
+        grad.addColorStop(0, 'rgba(49, 16, 102, 0.78)');
+        grad.addColorStop(0.65, 'rgba(88, 28, 135, 0.45)');
+        grad.addColorStop(1, 'rgba(88, 28, 135, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.ellipse(0, 2, r * 1.35, r * 0.95, 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (inj.type === 'nosebleed') {
+        // 鼻血
+        ctx.fillStyle = '#dc2626';
+        ctx.beginPath();
+        ctx.roundRect(-unit * 0.16, 0, unit * 0.22, unit * 1.15 * inj.scale, 6);
+        ctx.fill();
+      } else if (inj.type === 'bandaid') {
+        // 絆創膏
+        const bw = unit * 1.45 * inj.scale;
+        const bh = unit * 0.48 * inj.scale;
+        ctx.fillStyle = '#f5d0a9';
+        ctx.strokeStyle = '#b45309';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(-bw / 2, -bh / 2, bw, bh, 6);
+        ctx.fill();
+        ctx.stroke();
+        // ガーゼ部分
+        ctx.fillStyle = '#fef3c7';
+        ctx.fillRect(-bw * 0.2, -bh * 0.42, bw * 0.4, bh * 0.84);
+      } else if (inj.type === 'scratch') {
+        // 擦り傷・ひっかき線
+        ctx.strokeStyle = 'rgba(185, 28, 28, 0.8)';
+        ctx.lineWidth = 2.5;
+        ctx.lineCap = 'round';
+        for (let s = -1; s <= 1; s++) {
+          ctx.beginPath();
+          ctx.moveTo(-unit * 0.5, s * 5);
+          ctx.lineTo(unit * 0.5, s * 5 + 3);
+          ctx.stroke();
+        }
+      }
+
+      ctx.restore();
+    }
+  }
+
+  // 立体感のあるボクシンググローブ描画（TikTok Glove Knock風の星柄リストバンド付き）
+  function drawBoxingGlove(ctx, x, y, scale, rotation, isLeft, punchStretch = 0) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rotation);
+    ctx.scale(scale * (isLeft ? 1 : -1), scale);
+
+    // 影
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+    ctx.shadowBlur = 18;
+    ctx.shadowOffsetY = 10;
+
+    // 1. リストバンド（赤グローブなら青バンド、青グローブなら赤バンド）
+    const bandPrimary = isLeft ? '#1d4ed8' : '#dc2626';
+    const bandDark = isLeft ? '#1e3a8a' : '#7f1d1d';
+    const bandGrad = ctx.createLinearGradient(-48, 45, 48, 105);
+    bandGrad.addColorStop(0, bandPrimary);
+    bandGrad.addColorStop(1, bandDark);
+
+    ctx.fillStyle = bandGrad;
+    ctx.strokeStyle = '#09090b';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.roundRect(-46, 48, 92, 54, 12);
+    ctx.fill();
+    ctx.stroke();
+
+    // 黄色い星マーク
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+    ctx.fillStyle = '#facc15';
+    ctx.strokeStyle = '#854d0e';
+    ctx.lineWidth = 2;
+    drawStar(ctx, 0, 75, 5, 16, 7);
+    ctx.fill();
+    ctx.stroke();
+
+    // 2. グローブ本体（拳部分）
+    const mainLight = isLeft ? '#ff7b7b' : '#7dd3fc';
+    const mainMid   = isLeft ? '#ef4444' : '#2563eb';
+    const mainDark  = isLeft ? '#7f1d1d' : '#1e3a8a';
+
+    const gloveGrad = ctx.createRadialGradient(-15, -15 - punchStretch * 10, 10, 0, 5, 78);
+    gloveGrad.addColorStop(0, mainLight);
+    gloveGrad.addColorStop(0.55, mainMid);
+    gloveGrad.addColorStop(1, mainDark);
+
+    ctx.fillStyle = gloveGrad;
+    ctx.strokeStyle = '#09090b';
+    ctx.lineWidth = 4.5;
+
+    ctx.beginPath();
+    ctx.moveTo(-48, 52);
+    ctx.bezierCurveTo(-62, 10, -54, -52, 0, -56 - punchStretch * 14);
+    ctx.bezierCurveTo(54, -52, 62, 10, 48, 52);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // ナックルの折り目ライン
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.38)';
+    ctx.lineWidth = 3.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(0, -10, 34, Math.PI * 1.15, Math.PI * 1.85);
+    ctx.stroke();
+
+    // 親指パーツ（内側）
+    ctx.fillStyle = mainMid;
+    ctx.strokeStyle = '#09090b';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.ellipse(44, 14, 18, 28, 0.35, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // ハイライトツヤ
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.beginPath();
+    ctx.ellipse(-18, -26, 16, 9, -0.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawStar(ctx, cx, cy, spikes, outerR, innerR) {
+    let rot = (Math.PI / 2) * 3;
+    let x = cx;
+    let y = cy;
+    const step = Math.PI / spikes;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - outerR);
+    for (let i = 0; i < spikes; i++) {
+      x = cx + Math.cos(rot) * outerR;
+      y = cy + Math.sin(rot) * outerR;
+      ctx.lineTo(x, y);
+      rot += step;
+
+      x = cx + Math.cos(rot) * innerR;
+      y = cy + Math.sin(rot) * innerR;
+      ctx.lineTo(x, y);
+      rot += step;
+    }
+    ctx.lineTo(cx, cy - outerR);
+    ctx.closePath();
+  }
+
+  // ヒット時の漫画風エフェクト（衝撃星＆擬音）
+  function drawHitEffects(ctx, dt) {
+    for (let i = state.effects.length - 1; i >= 0; i--) {
+      const ef = state.effects[i];
+      ef.life += dt;
+      if (ef.life >= ef.maxLife) {
+        state.effects.splice(i, 1);
+        continue;
+      }
+      const t = ef.life / ef.maxLife;
+      const alpha = 1 - Math.pow(t, 2);
+      const popScale = ef.scale * (0.6 + Math.sin(Math.min(1, t * 2.5) * (Math.PI / 2)) * 0.65);
+
+      ctx.save();
+      ctx.translate(ef.x, ef.y - t * 28);
+      ctx.rotate(ef.angle);
+      ctx.scale(popScale, popScale);
+      ctx.globalAlpha = alpha;
+
+      // ギザギザ衝撃フラッシュ
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 3;
+      drawStar(ctx, 0, 0, 10, 56, 26);
+      ctx.fill();
+      ctx.stroke();
+
+      // 擬音テキスト（BOKO! SMASH!）
+      ctx.font = "900 34px 'Bangers', 'Noto Sans JP', sans-serif";
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 6;
+      ctx.strokeStyle = '#000000';
+      ctx.strokeText(ef.text, 0, 0);
+      ctx.fillStyle = ef.color;
+      ctx.fillText(ef.text, 0, 0);
+
+      ctx.restore();
+    }
+  }
+
+  // グローブの待機＆パンチ軌道描画
+  function drawGlovesLayer(ctx, dt) {
+    const cw = overlayCanvas.width;
+    const ch = overlayCanvas.height;
+    const baseScale = Math.min(cw, ch) / 420;
+
+    // 待機位置（左下・右下）
+    const idleLeftX = cw * 0.24;
+    const idleLeftY = ch - 78 * baseScale + Math.sin(state.animTime * 4.2) * 7;
+    const idleRightX = cw * 0.76;
+    const idleRightY = ch - 78 * baseScale + Math.cos(state.animTime * 4.2) * 7;
+
+    let leftActive = null;
+    let rightActive = null;
+
+    for (let i = state.punches.length - 1; i >= 0; i--) {
+      const p = state.punches[i];
+      p.progress += dt * p.speed;
+
+      // 0.5の時点でインパクト判定
+      if (p.progress >= 0.5 && !p.hitTriggered) {
+        p.hitTriggered = true;
+        onPunchImpact(p);
+      }
+
+      if (p.progress >= 1.0) {
+        state.punches.splice(i, 1);
+        continue;
+      }
+
+      if (p.hand === 'left') leftActive = p;
+      else rightActive = p;
+    }
+
+    // 左グローブ描画（赤）
+    if (leftActive) {
+      // 行き（0..0.5）と戻り（0.5..1.0）のイージング
+      const ease = leftActive.progress < 0.5
+        ? Math.sin((leftActive.progress / 0.5) * (Math.PI / 2))
+        : Math.cos(((leftActive.progress - 0.5) / 0.5) * (Math.PI / 2));
+      const gx = idleLeftX + (leftActive.targetX - idleLeftX) * ease;
+      const gy = idleLeftY + (leftActive.targetY - idleLeftY) * ease;
+      const gScale = baseScale * (1.0 + ease * 0.45);
+      const gRot = -0.22 + ease * 0.35;
+      drawBoxingGlove(ctx, gx, gy, gScale, gRot, true, ease);
+    } else {
+      drawBoxingGlove(ctx, idleLeftX, idleLeftY, baseScale, -0.22 + Math.sin(state.animTime * 3) * 0.04, true, 0);
+    }
+
+    // 右グローブ描画（青）
+    if (rightActive) {
+      const ease = rightActive.progress < 0.5
+        ? Math.sin((rightActive.progress / 0.5) * (Math.PI / 2))
+        : Math.cos(((rightActive.progress - 0.5) / 0.5) * (Math.PI / 2));
+      const gx = idleRightX + (rightActive.targetX - idleRightX) * ease;
+      const gy = idleRightY + (rightActive.targetY - idleRightY) * ease;
+      const gScale = baseScale * (1.0 + ease * 0.45);
+      const gRot = 0.22 - ease * 0.35;
+      drawBoxingGlove(ctx, gx, gy, gScale, gRot, false, ease);
+    } else {
+      drawBoxingGlove(ctx, idleRightX, idleRightY, baseScale, 0.22 - Math.sin(state.animTime * 3) * 0.04, false, 0);
+    }
+  }
+
+  /**
+   * ============================================================================
+   * 8. メインアニメーションループ & レスポンシブサイズ調整
+   * ============================================================================
+   */
+  function resizeCanvases() {
+    const rect = container.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.floor(rect.width * dpr);
+    const h = Math.floor(rect.height * dpr);
+    if (glCanvas.width !== w || glCanvas.height !== h) {
+      glCanvas.width = w;
+      glCanvas.height = h;
+      overlayCanvas.width = w;
+      overlayCanvas.height = h;
+    }
+  }
+  window.addEventListener('resize', resizeCanvases);
+  resizeCanvases();
+
+  let lastVideoTime = -1;
+
+  function gameLoop(now) {
+    const dt = Math.min(0.05, (now - state.lastTime) / 1000);
+    state.lastTime = now;
+    state.animTime += dt;
+
+    resizeCanvases();
+
+    // 画面シェイク計算
+    let shakeX = 0, shakeY = 0;
+    if (state.shakeTime > 0) {
+      state.shakeTime -= dt;
+      shakeX = (Math.random() - 0.5) * 2 * state.shakeIntensity;
+      shakeY = (Math.random() - 0.5) * 2 * state.shakeIntensity;
+      glCanvas.style.transform = `translate(${shakeX}px, ${shakeY}px)`;
+      overlayCanvas.style.transform = `translate(${shakeX}px, ${shakeY}px)`;
+    } else {
+      glCanvas.style.transform = '';
+      overlayCanvas.style.transform = '';
+    }
+
+    if (state.mode === 'camera') {
+      if (videoEl.readyState >= 2) {
+        // MediaPipe 顔検出実行
+        if (faceLandmarker && videoEl.currentTime !== lastVideoTime) {
+          lastVideoTime = videoEl.currentTime;
+          const results = faceLandmarker.detectForVideo(videoEl, now);
+          if (results && results.faceLandmarks && results.faceLandmarks.length > 0) {
+            state.landmarks = results.faceLandmarks[0];
+            if (!state.faceDetected) {
+              state.faceDetected = true;
+              faceStatusTextEl.textContent = '🎯 顔ロックオン中！';
+              faceStatusTextEl.className = 'text-[11px] text-emerald-300 font-bold';
+            }
+          } else {
+            state.faceDetected = false;
+            faceStatusTextEl.textContent = '👀 顔をカメラに映してね';
+            faceStatusTextEl.className = 'text-[11px] text-amber-300 font-bold';
+          }
+        }
+        renderWebGLScene(videoEl, videoEl.videoWidth, videoEl.videoHeight);
+      }
+    } else if (state.mode === 'dummy') {
+      updateDummyFace(state.animTime);
+      faceStatusTextEl.textContent = '🤖 ダミー顔テスト中';
+      faceStatusTextEl.className = 'text-[11px] text-sky-300 font-bold';
+      renderWebGLScene(dummyCanvas, dummyCanvas.width, dummyCanvas.height);
+    }
+
+    // 2D オーバーレイ描画（傷・アザ・グローブ・衝撃エフェクト）
+    overlayCtx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+    if (state.mode !== 'idle') {
+      drawInjuries(overlayCtx);
+      drawHitEffects(overlayCtx, dt);
+      drawGlovesLayer(overlayCtx, dt);
+    }
+
+    requestAnimationFrame(gameLoop);
+  }
+  requestAnimationFrame(gameLoop);
+
+  /**
+   * ============================================================================
+   * 9. カメラ起動・モード切替・ユーザー入力イベント
+   * ============================================================================
+   */
+  let currentStream = null;
+
+  async function startCameraMode() {
+    sfx.init();
+    startStatusMsg.textContent = "📷 カメラへのアクセスを許可してください...";
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      startStatusMsg.textContent = "⚠️ このブラウザはカメラAPIに対応していません。ダミー顔モードをお試しください。";
+      return;
+    }
+
+    try {
+      if (currentStream) {
+        currentStream.getTracks().forEach(t => t.stop());
+      }
+      await initFaceLandmarker();
+
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: state.facingMode,
+          width: { ideal: 720 },
+          height: { ideal: 1280 }
+        },
+        audio: false
+      });
+
+      currentStream = stream;
+      videoEl.srcObject = stream;
+      await videoEl.play();
+
+      state.mode = 'camera';
+      enterGameUI();
+    } catch (err) {
+      console.error("カメラ起動エラー:", err);
+      startStatusMsg.textContent = "⚠️ カメラを起動できませんでした（権限拒否またはカメラ未接続）。下の「ダミー顔モード」で遊べます！";
+    }
+  }
+
+  function startDummyMode() {
+    sfx.init();
+    state.mode = 'dummy';
+    enterGameUI();
+  }
+
+  function enterGameUI() {
+    startScreen.classList.add('hidden');
+    hudTop.classList.remove('hidden');
+    hudTop.classList.add('flex');
+    hudBottom.classList.remove('hidden');
+    resetFaceDamage();
+  }
+
+  // イベントリスナー登録
+  btnStartCamera.addEventListener('click', startCameraMode);
+  btnStartDummy.addEventListener('click', startDummyMode);
+
+  btnReset.addEventListener('click', (e) => {
+    e.stopPropagation();
+    resetFaceDamage();
+  });
+
+  btnSound.addEventListener('click', (e) => {
+    e.stopPropagation();
+    state.soundEnabled = !state.soundEnabled;
+    btnSound.textContent = state.soundEnabled ? '🔊' : '🔇';
+    if (state.soundEnabled) sfx.init();
+  });
+
+  btnCameraFlip.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    if (state.mode !== 'camera') return;
+    state.facingMode = state.facingMode === 'user' ? 'environment' : 'user';
+    await startCameraMode();
+  });
+
+  // ゲーム画面タップ／クリックでパンチ発射
+  container.addEventListener('pointerdown', (e) => {
+    if (state.mode === 'idle') return;
+    // UIボタン上のタップは除外
+    if (e.target.closest('button')) return;
+
+    const rect = overlayCanvas.getBoundingClientRect();
+    const dpr = overlayCanvas.width / rect.width;
+    const x = (e.clientX - rect.left) * dpr;
+    const y = (e.clientY - rect.top) * dpr;
+    triggerPunch(x, y);
+  });
+
+  // スペースキーや左右矢印キーでもパンチ可能（PC向け補助）
+  window.addEventListener('keydown', (e) => {
+    if (state.mode === 'idle') return;
+    const cw = overlayCanvas.width;
+    const ch = overlayCanvas.height;
+    if (e.code === 'ArrowLeft') {
+      triggerPunch(cw * 0.25, ch * 0.45);
+    } else if (e.code === 'ArrowRight') {
+      triggerPunch(cw * 0.75, ch * 0.45);
+    } else if (e.code === 'Space') {
+      e.preventDefault();
+      triggerPunch(cw * 0.5, ch * 0.45);
+    }
+  });
+</script>
+</body>
+</html>
